@@ -138,7 +138,34 @@ class T(Adw.Application):
         self.obj=T_[2].bound; self.pos=w.store.find(self.obj)[1]
         w.show_context_menu(T_[2], 20, 20, self.obj); pop=popover_of(T_[2])
         step("context_menu_has_slideshow", lambda: [l for l in labels(pop.get_child()) if "slajdów" in l])
-        w._slideshow_from(self.obj); later(900, self.a2)
+        w._slideshow_from(self.obj); later(900, self.nav1)
+    # ---- przycisk "Następne" w przeglądarce, gdy album się jeszcze dociąga ----
+    def nav1(self):
+        w=self.win
+        self.nav_n0=w.store.get_n_items()
+        step("album_not_exhausted_before_nav_test", lambda: (self.nav_n0, w.exhausted))
+        v=A.Viewer(w, self.nav_n0-1); v.present(); self.navv=v
+        later(400, self.nav2)
+    def nav2(self):
+        v=self.navv
+        step("next_btn_visible_at_loaded_edge_when_more_pending", lambda: v.next_btn.get_visible())
+        v.next_btn.emit("clicked"); later(1500, self.nav3)
+    def nav3(self):
+        v=self.navv; w=self.win
+        step("next_click_at_edge_loads_more_and_advances",
+             lambda: (w.store.get_n_items() > self.nav_n0, v.index == self.nav_n0))
+        v.close(); later(300, self.cap1)
+    # ---- podpis (nazwa pliku/numer) sam znika po chwili, nie zasłania zdjęcia na stałe ----
+    def cap1(self):
+        w=self.win
+        v=A.Viewer(w, 2); v.present(); self.capv=v
+        step("caption_shown_right_after_opening", lambda: v.cap_rev.get_reveal_child())
+        GLib.source_remove(v._cap_hide); v._cap_hide=0
+        v._hide_caption()  # symuluje upływ czasu bez ruchu myszy, bez czekania w teście
+        step("caption_hides_after_idle_timeout", lambda: v.cap_rev.get_reveal_child())
+        v._show_caption()
+        step("caption_reappears_on_motion_or_new_photo", lambda: v.cap_rev.get_reveal_child())
+        v.close(); later(300, self.a2)
     def a2(self):
         s=tl(A.Slideshow)
         step("slideshow_from_context_menu_starts_at_photo", lambda: (len(s), s[0].i == self.pos if s else None))

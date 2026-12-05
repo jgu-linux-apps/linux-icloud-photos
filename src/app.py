@@ -576,6 +576,15 @@ class Viewer(Gtk.Window):
         self.caption.set_halign(Gtk.Align.START)
         self.caption.set_valign(Gtk.Align.END)
         self.caption.set_can_target(False)
+        # podpis (nazwa pliku, numer) sam znika po chwili bezruchu - nie zasłania na stałe
+        # oglądanego zdjęcia/filmu; wraca na nowo przy ruchu myszy albo zmianie zdjęcia
+        self.cap_rev = Gtk.Revealer()
+        self.cap_rev.set_transition_type(Gtk.RevealerTransitionType.CROSSFADE)
+        self.cap_rev.set_can_target(False)
+        self.cap_rev.set_child(self.caption)
+        self.cap_rev.set_halign(Gtk.Align.START)
+        self.cap_rev.set_valign(Gtk.Align.END)
+        self._cap_hide = 0
         self.spinner = Gtk.Spinner()
         self.spinner.set_halign(Gtk.Align.CENTER)
         self.spinner.set_valign(Gtk.Align.CENTER)
@@ -683,10 +692,10 @@ class Viewer(Gtk.Window):
             b.set_margin_start(16)
             b.set_margin_end(16)
             b.set_tooltip_text(tip)
-            b.connect("clicked", lambda _b, st=step: self.show_index(self.index + st))
+            b.connect("clicked", lambda _b, st=step: self._advance(st))
         ov = Gtk.Overlay()
         ov.set_child(self.stack)
-        for w in (self.caption, self.spinner, topbar, self.play_btn, self.zbar, self.prev_btn, self.next_btn):
+        for w in (self.cap_rev, self.spinner, topbar, self.play_btn, self.zbar, self.prev_btn, self.next_btn):
             ov.add_overlay(w)
         self.set_child(ov)
 
@@ -694,9 +703,27 @@ class Viewer(Gtk.Window):
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self.on_key)
         self.add_controller(keys)
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", lambda *_: self._show_caption())
+        self.add_controller(motion)
         self.connect("close-request", lambda *_: (self._stop_video(), False)[1])
 
         self.show_index(index)
+
+    def _set_caption(self, text):
+        self.caption.set_text(text)
+        self._show_caption()
+
+    def _show_caption(self):
+        self.cap_rev.set_reveal_child(True)
+        if self._cap_hide:
+            GLib.source_remove(self._cap_hide)
+        self._cap_hide = GLib.timeout_add_seconds(3, self._hide_caption)
+
+    def _hide_caption(self):
+        self._cap_hide = 0
+        self.cap_rev.set_reveal_child(False)
+        return False
 
     # --- klawisze ---
     def toggle_fs(self):
@@ -708,9 +735,9 @@ class Viewer(Gtk.Window):
     def on_key(self, _c, keyval, _code, _state):
         on_video = self.stack.get_visible_child_name() == "vid"
         if keyval in (Gdk.KEY_Right, Gdk.KEY_Page_Down):
-            self.show_index(self.index + 1)
+            self._advance(1)
         elif keyval in (Gdk.KEY_Left, Gdk.KEY_Page_Up):
-            self.show_index(self.index - 1)
+            self._advance(-1)
         elif keyval == Gdk.KEY_Home:
             self.show_index(0)
         elif keyval == Gdk.KEY_End:
@@ -853,9 +880,30 @@ class Viewer(Gtk.Window):
             self.zscale.set_value(math.log(max(z, 1.0)) / math.log(ZoomView.MAX_Z))
             self._zguard = False
         if hasattr(self, "store") and self.store.get_n_items():
-            self.caption.set_text(self._label(getattr(self, "_extra", "")))
+            self._set_caption(self._label(getattr(self, "_extra", "")))
         if z > 1.5:
             self._upgrade_original()
+
+    def _advance(self, step):
+        """Jak show_index(index + step), ale gdy idziemy do przodu poza to, co już
+        wczytane (a album się jeszcze dociąga), dociąga kolejną porcję i dopiero
+        wtedy przechodzi dalej - inaczej strzałka/przycisk "Następne" nic by nie robiły."""
+        target = self.index + step
+        if step > 0 and target >= self.store.get_n_items() and not self.win.exhausted:
+            self.win.load_more()
+            GLib.timeout_add(150, self._retry_advance, target)
+            return
+        self.show_index(target)
+
+    def _retry_advance(self, target):
+        if not self.get_visible():
+            return False
+        if target < self.store.get_n_items():
+            self.show_index(target)
+            return False
+        if self.win.exhausted:
+            return False  # nie ma już nic więcej do pokazania
+        return True  # kolejna porcja wciąż się ładuje - sprawdź ponownie
 
     def show_index(self, i):
         n = self.store.get_n_items()
@@ -881,7 +929,7 @@ class Viewer(Gtk.Window):
 
         if obj.is_video and not self.win.external_video_ok():
             self._page("vid")  # tryb wbudowany (bez mpv)
-            self.caption.set_text(self._label(tr("(Spacja = pauza, M = mpv)")))
+            self._set_caption(self._label(tr("(Spacja = pauza, M = mpv)")))
             self._play(obj, self.win.icloud.video_version(obj.asset, True))
             return
 
@@ -892,7 +940,7 @@ class Viewer(Gtk.Window):
         self.zv.set_image(self.win.tex.get(obj.asset.id))
         hint = (tr("(Spacja/Enter/▶ = odtwórz)") if obj.is_video
                 else tr("(L/Spacja = Live)") if obj.is_live else "")
-        self.caption.set_text(self._label(hint))
+        self._set_caption(self._label(hint))
         self.spinner.start()
 
         def work():
@@ -903,7 +951,7 @@ class Viewer(Gtk.Window):
                 return
             self.spinner.stop()
             if err:
-                self.caption.set_text(self._label(tr("[błąd: {0}]").format(err)))
+                self._set_caption(self._label(tr("[błąd: {0}]").format(err)))
             else:
                 self.zv.set_image(tex)
 
@@ -936,7 +984,7 @@ class Viewer(Gtk.Window):
             else:
                 self._extra = tr("(oryginał)")
                 self.zv.set_image(tex, keep_zoom=True)
-            self.caption.set_text(self._label(self._extra))
+            self._set_caption(self._label(self._extra))
 
         self.spinner.start()
         bg(work, lambda t, e: (self.spinner.stop(), done(t, e)))
@@ -948,7 +996,7 @@ class Viewer(Gtk.Window):
             return
         if self.win.cast_target is not None:
             self.win.cast_asset(obj.asset)
-            self.caption.set_text(self._label(tr("(wysłano na TV)")))
+            self._set_caption(self._label(tr("(wysłano na TV)")))
         elif self.win.external_video_ok():
             self.win.play_external(obj)
         else:
@@ -957,12 +1005,12 @@ class Viewer(Gtk.Window):
 
     def _play(self, obj, ver):
         if ver is None:
-            self.caption.set_text(self._label(tr("[brak wersji wideo]")))
+            self._set_caption(self._label(tr("[brak wersji wideo]")))
             return
         # GStreamer w sandboxie Flatpak nie ma obsługi http przez GIO, więc odtwarzamy plik lokalny:
         # film (zwykle H.264 'medium') jest najpierw pobierany do cache.
         token = self.token
-        self.caption.set_text(self._label(tr("(pobieranie filmu…)")))
+        self._set_caption(self._label(tr("(pobieranie filmu…)")))
 
         def work():
             try:
@@ -979,7 +1027,7 @@ class Viewer(Gtk.Window):
             if path is None:
                 self._fallback(f"[{err}]")
                 return False
-            self.caption.set_text(self._label(tr("(Spacja = pauza, M = mpv)")))
+            self._set_caption(self._label(tr("(Spacja = pauza, M = mpv)")))
             self._start_local(path)
             return False
 
@@ -1015,7 +1063,7 @@ class Viewer(Gtk.Window):
         ver = self.win.icloud.live_version(obj.asset) if self.live_mode else None
         url = getattr(self, "_cur_path", None) if self.live_mode else None
         ok = self.win.play_external(obj, ver, url=url)
-        self.caption.set_text(self._label(why + (" → mpv" if ok else " (zainstaluj mpv)")))
+        self._set_caption(self._label(why + (" → mpv" if ok else " (zainstaluj mpv)")))
 
     def _stop_video(self):
         self.token += 1  # unieważnij trwające pobieranie filmu i strażnika odtwarzacza (nie otwieraj mpv później)
@@ -1054,12 +1102,12 @@ class Viewer(Gtk.Window):
             return
         ver = self.win.icloud.live_version(obj.asset)
         if ver is None:
-            self.caption.set_text(self._label(tr("[brak części wideo tego Live Photo]")))
+            self._set_caption(self._label(tr("[brak części wideo tego Live Photo]")))
             return
         self.live_mode = True
         token = self.token
         self.spinner.start()
-        self.caption.set_text(self._label(tr("(pobieram Live Photo…)")))
+        self._set_caption(self._label(tr("(pobieram Live Photo…)")))
 
         def work():
             return self.win.icloud.fetch_live(obj.asset, ver)
@@ -1071,7 +1119,7 @@ class Viewer(Gtk.Window):
             if err:
                 self.live_mode = False
                 log.error("Live Photo %s: %r", obj.asset.filename, err)
-                self.caption.set_text(self._label(f"[Live Photo: {err}]"))
+                self._set_caption(self._label(f"[Live Photo: {err}]"))
                 return
             log.info("Live Photo: %s (%s)", obj.asset.filename, path)
             self._page("vid")
@@ -1271,7 +1319,7 @@ class EmbeddedViewer(Viewer):
             return
         if self.win.cast_target is not None:
             self.win.cast_asset(obj.asset)
-            self.caption.set_text(self._label(tr("(wysłano na TV)")))
+            self._set_caption(self._label(tr("(wysłano na TV)")))
         else:
             self._page("vid")
             self._play(obj, self.win.icloud.video_version(obj.asset, True))

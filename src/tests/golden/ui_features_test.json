@@ -4,6 +4,12 @@
   "refresh_button_in_header -> (True, 'Odśwież bibliotekę (F5)', True)",
   "other_header_buttons_visible -> (True, True, True)",
   "context_menu_has_slideshow -> ['Pokaz slajdów od tego zdjęcia']",
+  "album_not_exhausted_before_nav_test -> (300, False)",
+  "next_btn_visible_at_loaded_edge_when_more_pending -> True",
+  "next_click_at_edge_loads_more_and_advances -> (True, True)",
+  "caption_shown_right_after_opening -> True",
+  "caption_hides_after_idle_timeout -> False",
+  "caption_reappears_on_motion_or_new_photo -> True",
   "slideshow_from_context_menu_starts_at_photo -> (1, True)",
   "viewer_has_slideshow_button -> (True, 'Pokaz slajdów od tego zdjęcia', True, True)",
   "viewer_button_order -> ['Button', 'Button', 'Button', 'Button', 'MenuButton', 'Button', 'Button']",
@@ -11,7 +17,10 @@
   "glass_off_by_default -> (0, False, 0.0)",
   "glass_off_window_opaque -> [True, True]",
   "glass_on_class_and_backdrop -> (80, True, True, True)",
+  "glass_on_window_translucent -> [True, True]",
   "glass_on_not_fully_transparent -> [True, True]",
+  "glass_100_more_transparent_than_20_but_still_readable -> (True, True)",
+  "glass_100_header_and_sidebar_readable -> [True, True]",
   "settings_has_glass_scale -> (100.0, 100.0)",
   "slider_applies_and_saves -> (40, 40, True)",
   "slider_zero_turns_it_off -> (0, False, 0, 0.0)",
@@ -43,5 +52,5 @@
   "EXCEPTIONS: none"
  ],
  "runs": 2,
- "dropped_unstable": 3
+ "dropped_unstable": 0
 }

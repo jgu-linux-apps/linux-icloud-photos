@@ -1,6 +1,6 @@
 # Linux iCloud Photos
 
-**Current version: 1.0.6 (2026-11-28)**
+**Current version: 1.0.7 (2026-12-05)**
 
 Created by: JGu  
 Supported by Claude
@@ -185,6 +185,7 @@ All commands below are run inside `src/`.
 
 ## Version history
 
+- 1.0.7: Bugfix: the viewer's "Next" arrow (and the `→` key) did nothing at the edge of a still-loading album, even though it looked enabled - it now fetches the next batch and moves on once it arrives. Also: the filename/number caption over the photo or video no longer stays on screen all the time - it fades out after a few seconds and comes back on mouse movement or when you move to another photo.
 - 1.0.6: On-screen previous/next arrow buttons over the photo in the viewer, next to the `←`/`→` keys (hidden at the start and end of the album).
 - 1.0.5: "What is worth seeing nearby?" no longer depends on the often overloaded Overpass service: it also asks Wikidata (sights with type, description and photo - including small towns, e.g. hills, ruins and nature reserves) and Nominatim, the OpenStreetMap search (viewpoints, museums, ruins, castles). All sources are asked at once and the list is re-ranked as each one answers; peaks, viewpoints, castles and reserves rank above ordinary buildings, and stations, villages and shops are filtered out. The card shows the source (Wikipedia, Wikidata or OpenStreetMap).
 - 1.0.4: The Albums and Shared tabs show the albums on the right as large cover tiles (like the photo grid, filtered by the album search); the photos load only after you click an album, and "Back to albums" returns to the tiles. A large heading above the right side names the tab (Library, Albums, Shared) with the album name or the number of albums next to it; clicking Library always goes back to All Photos. Above the album tiles there is a rounded, slightly translucent "Search album" box that filters the album tiles, and a Tiles / List switch (the list shows a small cover and the name in one row; the choice is remembered). The tiles use the cover photo at its full resolution, so they stay sharp. The README on the GitHub page is up to date again (it had stayed at 0.17.5), and a test now keeps both README files identical.
