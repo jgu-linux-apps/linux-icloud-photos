@@ -1631,6 +1631,114 @@ class UploadDialog(Gtk.Window):
         bg(work, done)
 
 
+class ExportDialog(Gtk.Window):
+    """Eksport całej biblioteki w oryginalnej jakości: „Według daty/RRRR/MM” (raz na zdjęcie) i
+    „Albumy/<nazwa>” (każdy album osobno, bez podwójnego pobierania - dowiązanie do pliku z pierwszego
+    układu). Wznawialny: zamknięcie i ponowne uruchomienie na ten sam folder dokańcza resztę."""
+
+    def __init__(self, win):
+        super().__init__(transient_for=win, modal=True, title=tr("Eksportuj całą bibliotekę"))
+        self.win = win
+        self.folder = None
+        self._cancel = False
+        self._running = False
+        self.set_default_size(460, -1)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{m}")(18)
+        box.append(Gtk.Label(label=tr("Zapisuje wszystkie zdjęcia i filmy w oryginalnej jakości: raz "
+                                     "w układzie „Według daty” (RRRR/MM) i raz na album w „Albumy” - bez "
+                                     "pobierania tych samych plików dwa razy. Można przerwać i wznowić "
+                                     "później, uruchamiając eksport ponownie na ten sam folder."),
+                             xalign=0, wrap=True))
+        self.chk_hidden = Gtk.CheckButton(label=tr("Dołącz Ukryte"))
+        self.chk_hidden.set_active(True)
+        self.chk_shared = Gtk.CheckButton(label=tr("Dołącz udostępnione albumy"))
+        self.chk_shared.set_active(True)
+        box.append(self.chk_hidden)
+        box.append(self.chk_shared)
+        self.folder_lbl = Gtk.Label(label=tr("Folder: (nie wybrano)"), xalign=0, wrap=True)
+        pick = Gtk.Button(label=tr("Wybierz folder…"))
+        pick.connect("clicked", self._pick_folder)
+        box.append(self.folder_lbl)
+        box.append(pick)
+        self.prog = Gtk.ProgressBar()
+        self.prog.set_visible(False)
+        self.status = Gtk.Label(wrap=True, xalign=0, selectable=True)
+        self.status.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        box.append(self.prog)
+        box.append(self.status)
+        row = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        self.btn_cancel = Gtk.Button(label=tr("Zamknij"))
+        self.btn_go = Gtk.Button(label=tr("Eksportuj"))
+        self.btn_go.add_css_class("suggested-action")
+        self.btn_go.set_sensitive(False)
+        self.btn_cancel.connect("clicked", self._on_cancel)
+        self.btn_go.connect("clicked", self._go)
+        row.append(self.btn_cancel)
+        row.append(self.btn_go)
+        box.append(row)
+        self.set_child(box)
+
+    def _pick_folder(self, _b):
+        dlg = Gtk.FileDialog()
+        dlg.set_title(tr("Wybierz folder na eksport"))
+
+        def chosen(d, res):
+            try:
+                folder = d.select_folder_finish(res).get_path()
+            except GLib.Error:
+                return
+            self.folder = folder
+            self.folder_lbl.set_text(tr("Folder: {0}").format(folder))
+            self.btn_go.set_sensitive(True)
+
+        dlg.select_folder(self.win, None, chosen)
+
+    def _on_cancel(self, *_):
+        self._cancel = True
+        if not self._running:
+            self.close()
+
+    def _go(self, *_):
+        include_hidden, include_shared, folder = (
+            self.chk_hidden.get_active(), self.chk_shared.get_active(), self.folder)
+        self._running = True
+        self.btn_go.set_sensitive(False)
+        self.chk_hidden.set_sensitive(False)
+        self.chk_shared.set_sensitive(False)
+        self.prog.set_visible(True)
+        self.status.set_text(tr("Przygotowuję…"))
+        phase_labels = {"date": tr("Według daty"), "albums": tr("Albumy")}
+
+        def progress(phase, k, n):
+            def upd():
+                self.prog.set_fraction(k / n if n else 0.0)
+                self.status.set_text(f"{phase_labels.get(phase, phase)}: {k}/{n}")
+                return False
+            GLib.idle_add(upd)
+
+        def work():
+            return self.win.icloud.export_library(
+                folder, include_hidden=include_hidden, include_shared=include_shared,
+                progress=progress, should_stop=lambda: self._cancel)
+
+        def done(errors, err):
+            self._running = False
+            if err:
+                self.status.set_text(tr("Błąd: {0}").format(err))
+            else:
+                text = (tr("Eksport przerwany - uruchom go ponownie na ten sam folder, żeby dokończyć.")
+                        if self._cancel else tr("Eksport zakończony."))
+                if errors:
+                    text += tr("\nBłędy ({0}, zobacz log):\n").format(len(errors)) + "\n".join(errors[:6])
+                self.status.set_text(text)
+            self.btn_cancel.set_label(tr("Zamknij"))
+            self.btn_cancel.set_sensitive(True)
+
+        bg(work, done)
+
+
 def _fmt_dt(dt):
     try:
         return dt.astimezone().strftime("%d.%m.%Y  %H:%M")
@@ -1871,6 +1979,11 @@ class SettingsDialog(Gtk.Window):
         logout.set_tooltip_text(tr("Usuwa zapisaną sesję i hasło z tego komputera"))
         logout.connect("clicked", self._on_logout)
         grid.attach(logout, 1, 9, 1, 1)
+        grid.attach(Gtk.Label(label=tr("Kopia zapasowa"), xalign=0), 0, 10, 1, 1)
+        export_btn = Gtk.Button(label=tr("Eksportuj całą bibliotekę…"), halign=Gtk.Align.START)
+        export_btn.set_tooltip_text(tr("Zapisuje wszystkie zdjęcia i filmy w oryginalnej jakości na dysk"))
+        export_btn.connect("clicked", lambda *_: ExportDialog(self.win).present())
+        grid.attach(export_btn, 1, 10, 1, 1)
         self.set_child(grid)
         self._refresh_size()
 

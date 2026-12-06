@@ -1,0 +1,21 @@
+{
+ "lines": [
+  "basic_no_errors -> []",
+  "basic_files -> ['Albumy/Rodzina/IMG_0001.HEIC', 'Albumy/Rodzina/IMG_0002.HEIC', 'Według daty/2024/08/IMG_0001.HEIC', 'Według daty/2024/08/IMG_0002.HEIC', 'Według daty/2024/08/IMG_0003.HEIC']",
+  "basic_hardlinked_same_inode -> True",
+  "basic_downloads_once_per_asset -> ['https://x/id1/original', 'https://x/id2/original', 'https://x/id3/original']",
+  "hidden_included_by_default -> True",
+  "hidden_excluded_when_asked -> True",
+  "shared_album_included -> True",
+  "shared_album_excluded_when_asked -> True",
+  "live_photo_sidecar -> ['Albumy/Wakacje/IMG_0005.HEIC', 'Albumy/Wakacje/IMG_0005_live.mov', 'Według daty/2024/08/IMG_0005.HEIC', 'Według daty/2024/08/IMG_0005_live.mov']",
+  "live_photo_sidecar_hardlinked -> True",
+  "name_collision_suffixed -> ['Według daty/2024/08/IMG_0001 (1).HEIC', 'Według daty/2024/08/IMG_0001.HEIC']",
+  "second_run_no_redownload -> ['https://x/id31/original', 'https://x/id32/original']",
+  "interrupted_partial -> True",
+  "resumed_completes_without_redownload -> (['Według daty/2024/08/IMG_0040.HEIC', 'Według daty/2024/08/IMG_0041.HEIC', 'Według daty/2024/08/IMG_0042.HEIC', 'Według daty/2024/08/IMG_0043.HEIC', 'Według daty/2024/08/IMG_0044.HEIC'], True)",
+  "one_broken_asset_isolated -> (True, True)"
+ ],
+ "runs": 2,
+ "dropped_unstable": 0
+}

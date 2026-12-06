@@ -1018,6 +1018,146 @@ class ICloud:
                 progress(k + 1, len(assets))
         return ok, errors
 
+    # ---------- eksport całej biblioteki (oryginalna jakość, dwa układy naraz) ----------
+    @staticmethod
+    def _unique_path(folder: str, name: str) -> str:
+        base, ext = os.path.splitext(name)
+        path, i = os.path.join(folder, name), 1
+        while os.path.exists(path):
+            path, i = os.path.join(folder, f"{base} ({i}){ext}"), i + 1
+        return path
+
+    @staticmethod
+    def _safe_folder_name(name: str) -> str:
+        import re
+
+        return re.sub(r'[\\/:*?"<>|]+', "_", name).strip().strip(".") or "album"
+
+    def _export_asset(self, asset, dest_folder: str) -> str:
+        """Zapisuje oryginał zdjęcia/filmu do dest_folder (bez nadpisywania) i, jeśli to Live Photo,
+        obok niego także oryginalną krótką część wideo. Zwraca ścieżkę głównego pliku."""
+        name = os.path.basename(asset.filename) or f"{asset.id}.bin"
+        path = self._unique_path(dest_folder, name)
+        self.save_original(asset, path)
+        if self.is_live(asset):
+            ver = self.live_version(asset)
+            # do eksportu bierzemy najlepszą dostępną jakość, nie 'medium_video' używane do podglądu w aplikacji
+            versions = getattr(asset, "versions", {}) or {}
+            if "original_video" in versions:
+                ver = "original_video"
+            if ver:
+                try:
+                    live_path = os.path.splitext(path)[0] + "_live.mov"
+                    self.save_version(asset, ver, self._unique_path(dest_folder, os.path.basename(live_path)))
+                except Exception as e:  # noqa: BLE001
+                    log.warning("eksport: część wideo Live Photo %s: %r", asset.filename, e)
+        return path
+
+    def _load_export_manifest(self, folder: str) -> dict:
+        try:
+            return json.loads((Path(folder) / ".export-progress.json").read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _save_export_manifest(self, folder: str, manifest: dict) -> None:
+        try:
+            (Path(folder) / ".export-progress.json").write_text(
+                json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        except OSError as e:
+            log.warning("eksport: nie udało się zapisać postępu: %r", e)
+
+    def _hardlink_or_copy(self, src: str, dst: str) -> None:
+        try:
+            os.link(src, dst)
+        except OSError:  # inny system plików albo brak uprawnień do dowiązań - zwykła kopia
+            shutil.copy2(src, dst)
+
+    def export_library(self, folder: str, *, include_hidden: bool = True, include_shared: bool = True,
+                       progress=None, should_stop=None):
+        """Eksportuje całą bibliotekę w oryginalnej jakości, w dwóch układach naraz, bez podwójnego
+        pobierania: „Według daty/RRRR/MM” (raz na zdjęcie - Wszystkie zdjęcia + Ukryte) i „Albumy/<nazwa>”
+        (każdy własny i, jeśli include_shared, udostępniony album - twarde dowiązanie do pliku zapisanego
+        wcześniej w „Według daty”, albo pobranie od nowa, gdy go tam nie ma). Wznawialne: postęp (id
+        zdjęcia -> zapisana ścieżka) jest zapisywany w <folder>/.export-progress.json.
+        progress(phase, k, n) z phase in ('date', 'albums'); should_stop() przerywa po bieżącym pliku."""
+        import copy
+
+        by_name = dict(self.albums())
+        # nazwy folderów celowo nie idą przez tr() - mają być stałe niezależnie od języka interfejsu,
+        # żeby wznowienie eksportu po zmianie języka trafiało w te same ścieżki co poprzednio
+        date_root, albums_root = os.path.join(folder, "Według daty"), os.path.join(folder, "Albumy")
+        os.makedirs(date_root, exist_ok=True)
+        manifest = self._load_export_manifest(folder)
+        errors = []
+
+        # --- przejście 1: cała biblioteka raz, w drzewie RRRR/MM ---
+        sources = [by_name.get("All Photos")]
+        if include_hidden and by_name.get("Hidden") is not None:
+            sources.append(by_name["Hidden"])
+        assets = []
+        for src in sources:
+            if src is None:
+                continue
+            assets.extend(self.iter_assets(copy.copy(src), True))
+        for k, a in enumerate(assets):
+            if should_stop and should_stop():
+                break
+            if progress:
+                progress("date", k + 1, len(assets))
+            if a.id in manifest:
+                continue
+            d = self.asset_date(a)
+            sub = d.strftime("%Y/%m") if d and d.timestamp() > 0 else "Nieznana data"
+            dest = os.path.join(date_root, sub)
+            os.makedirs(dest, exist_ok=True)
+            try:
+                path = self._export_asset(a, dest)
+                manifest[a.id] = os.path.relpath(path, folder)
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{a.filename}: {e}")
+                log.error("eksport (według daty) %s: %r", a.filename, e)
+            if k % 50 == 0:
+                self._save_export_manifest(folder, manifest)
+        self._save_export_manifest(folder, manifest)
+
+        # --- przejście 2: każdy album osobno, z dowiązaniem do już zapisanego pliku ---
+        album_list = [(n, a) for n, a in self.albums() if self.is_user_album(a)]
+        if include_shared:
+            album_list += self.shared_albums()
+        for ak, (name, album) in enumerate(album_list):
+            if should_stop and should_stop():
+                break
+            dest = os.path.join(albums_root, self._safe_folder_name(name))
+            os.makedirs(dest, exist_ok=True)
+            try:
+                members = list(self.iter_assets(copy.copy(album), True))
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{name}: {e}")
+                log.error("eksport (album %s) listowanie: %r", name, e)
+                continue
+            for a in members:
+                if should_stop and should_stop():
+                    break
+                try:
+                    saved_rel = manifest.get(a.id)
+                    if saved_rel:
+                        src = os.path.join(folder, saved_rel)
+                        if os.path.exists(src):
+                            dst = self._unique_path(dest, os.path.basename(src))
+                            self._hardlink_or_copy(src, dst)
+                            live_src = os.path.splitext(src)[0] + "_live.mov"
+                            if os.path.exists(live_src):
+                                self._hardlink_or_copy(live_src, self._unique_path(
+                                    dest, os.path.basename(live_src)))
+                            continue
+                    self._export_asset(a, dest)  # nie było w „Według daty” (np. tylko w udostępnionym albumie)
+                except Exception as e:  # noqa: BLE001
+                    errors.append(f"{name}/{a.filename}: {e}")
+                    log.error("eksport (album %s) %s: %r", name, a.filename, e)
+            if progress:
+                progress("albums", ak + 1, len(album_list))
+        return errors
+
     def fetch_video_file(self, asset, ver: str, max_bytes: int = 700 * 1024**2) -> str:
         """Plan B dla filmów: pobiera film (zwykle H.264 'medium') do cache oficjalną ścieżką
         pyicloud (jak miniatury) i zwraca ścieżkę pliku do odtworzenia lokalnie."""
