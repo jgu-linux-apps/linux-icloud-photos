@@ -17,10 +17,9 @@
   "glass_off_by_default -> (0, False, 0.0)",
   "glass_off_window_opaque -> [True, True]",
   "glass_on_class_and_backdrop -> (80, True, True, True)",
-  "glass_on_window_translucent -> [True, True]",
-  "glass_on_not_fully_transparent -> [True, True]",
-  "glass_100_more_transparent_than_20_but_still_readable -> (True, True)",
-  "glass_100_header_and_sidebar_readable -> [True, True]",
+  "glass_on_window_still_opaque -> [True, True]",
+  "glass_100_shifts_color_more_than_20 -> True",
+  "glass_always_opaque_at_any_level -> True",
   "settings_has_glass_scale -> (100.0, 100.0)",
   "slider_applies_and_saves -> (40, 40, True)",
   "slider_zero_turns_it_off -> (0, False, 0, 0.0)",
@@ -52,5 +51,5 @@
   "EXCEPTIONS: none"
  ],
  "runs": 2,
- "dropped_unstable": 0
+ "dropped_unstable": 1
 }

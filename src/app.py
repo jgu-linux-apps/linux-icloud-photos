@@ -100,6 +100,7 @@ entry.album-search:focus-within { background-color: alpha(currentColor, 0.12); b
 .section-head { padding: 14px 24px 2px 24px; }
 .section-title { font-size: 1.9em; font-weight: 800; letter-spacing: -0.01em; }
 .section-sub { font-size: 1.05em; opacity: 0.6; }
+.section-head-chip { border-radius: 10px; }
 button.albumcard { padding: 6px; border-radius: 14px; }
 .albumcard-pic { border-radius: 12px; background-color: alpha(currentColor, 0.08); }
 button.share-opt { padding: 8px 10px; border-radius: 10px; }
@@ -138,6 +139,16 @@ window.look-system listview.rowsview .phototile { border-radius: 10px; transitio
              border: 1px solid @accent_bg_color; border-radius: 2px; }
 .livebadge { color: white; background-color: rgba(0,0,0,0.55); font-size: 9px;
              font-weight: bold; padding: 1px 6px; border-radius: 6px; margin: 6px; }
+.browse-seg { background-color: alpha(currentColor, 0.09); border-radius: 7px; padding: 2px; }
+.browse-seg button { min-width: 0; padding: 5px 14px; border-radius: 5px; }
+.browse-seg button.active-seg { background-color: @window_bg_color; box-shadow: 0 1px 2px alpha(black, 0.15); }
+.browse-card { border-radius: 10px; transition: box-shadow 150ms; }
+.browse-card:hover { box-shadow: 0 0 0 2px @window_bg_color, 0 0 0 4px alpha(@accent_bg_color, 0.85); }
+.browse-card .thumb { background-color: alpha(currentColor, 0.08); border-radius: 10px; }
+.browse-card .yearlabel { color: white; font-size: 15px; font-weight: 800;
+                           text-shadow: 0 1px 6px rgba(0,0,0,0.6); margin: 6px; }
+.browse-crumb button { min-width: 0; padding: 2px 4px; }
+.browse-crumb button.flat { color: alpha(currentColor, 0.6); }
 """
 
 
@@ -264,7 +275,7 @@ def make_square_texture(data: bytes, size: int = 96) -> Gdk.Texture:
         return make_texture(data)
 
 
-def blur_texture(tex, size=(24, 16)):
+def blur_texture(tex, size=(12, 8)):
     """Bardzo mała, uśredniona kopia zdjęcia. Rozciągnięta na całe okno (z wygładzaniem) daje miękkie plamy
     kolorów - rozmyte tło bez kosztownego rozmywania podczas rysowania."""
     d = Gdk.TextureDownloader.new(tex)
@@ -294,6 +305,8 @@ class Backdrop(Gtk.Widget):
         super().__init__()
         self.tex = None
         self.strength = 0.0
+        self.fallback_rgba = None  # (r, g, b, a) 0-1: tło gdy jeszcze nie ma żadnego zdjęcia do rozmycia
+        self._logged_size = False
         self.set_hexpand(True)
         self.set_vexpand(True)
         self.set_can_target(False)
@@ -304,11 +317,32 @@ class Backdrop(Gtk.Widget):
 
     def set_strength(self, v):
         self.strength = v
+        self._logged_size = False  # loguj ponownie po każdej zmianie (np. przełączeniu motywu)
+        self.queue_draw()
+
+    def set_fallback(self, rgba):
+        self.fallback_rgba = rgba
         self.queue_draw()
 
     def do_snapshot(self, snap):
         w, h = self.get_width(), self.get_height()
-        if self.tex is None or self.strength <= 0 or w <= 0 or h <= 0:
+        if not self._logged_size:
+            self._logged_size = True
+            log.info("glass_dbg: Backdrop.do_snapshot size=%dx%d tex=%r strength=%.2f fallback=%r",
+                      w, h, self.tex is not None, self.strength, self.fallback_rgba)
+        if self.strength <= 0 or w <= 0 or h <= 0:
+            return
+        # Malowanie samej tekstury z push_opacity(strength) i niczym pod spodem zostawia kanał alfa
+        # TEGO widgetu (a więc i całego okna - to jego dolna warstwa) realnie równy strength, nie 1.0.
+        # Kompozytor (Wayland/Mutter) honoruje tę przezroczystość, więc to, co "przeświecało", to
+        # naprawdę to, co jest za oknem na pulpicie (np. inne okno), a nie brak rozmycia - widać to
+        # tam, gdzie reszta UI nie zakrywa tego w pełni nieprzezroczystą treścią (stąd prawie
+        # niewidoczne w gęstej siatce Biblioteki, bardzo widoczne w pustych miejscach Albumów i
+        # Lata/Miesiące). Dlatego najpierw zawsze maluje się w pełni kryjące tło (fallback), a
+        # dopiero na nim - rozmyte zdjęcie; całe okno zostaje nieprzezroczyste niezależnie od widoku.
+        base = self.fallback_rgba if self.fallback_rgba is not None else (0, 0, 0, 1.0)
+        snap.append_color(Gdk.RGBA(*base), Graphene.Rect().init(0, 0, w, h))
+        if self.tex is None:
             return
         snap.push_opacity(self.strength)
         snap.append_scaled_texture(self.tex, Gsk.ScalingFilter.TRILINEAR,
@@ -1963,8 +1997,8 @@ class SettingsDialog(Gtk.Window):
         # motyw wyglądu (wstawiony nad przezroczystością okna)
         grid.insert_row(5)
         grid.attach(Gtk.Label(label=tr("Motyw"), xalign=0), 0, 5, 1, 1)
-        self.themes = ["system", "aurora"]
-        self.theme_dd = Gtk.DropDown.new_from_strings([tr("Systemowy"), "Aurora"])
+        self.themes = ["system", "aurora", "glass"]
+        self.theme_dd = Gtk.DropDown.new_from_strings([tr("Systemowy"), "Aurora", tr("Szklany")])
         cur_t = load_cfg().get("theme", "aurora")
         self.theme_dd.set_selected(self.themes.index(cur_t) if cur_t in self.themes else 0)
         self.theme_dd.connect("notify::selected", self._on_theme)
@@ -2019,6 +2053,18 @@ class SettingsDialog(Gtk.Window):
         if look is not None:
             look.apply(name)
         apply_look_class(self.get_application() or self.win.get_application(), name)
+        # Szklany ma sens tylko z włączonym rozmytym tłem (prawdziwy blur zdjęcia za oknem) -
+        # bez niego panele są po prostu półprzezroczyste na płaskim tle, czyli „nic nie widać”.
+        if name == "glass":
+            self.win.set_glass(39)
+            save_cfg(glass=39)
+            self.glass_scale.set_value(39)
+        elif self.win.glass:
+            # suwak włączony przez wybranie Szklanego nie może zostać po przejściu na inny motyw -
+            # System/Aurora mają wyglądać dokładnie tak jak przed wyborem Szklanego.
+            self.win.set_glass(0)
+            save_cfg(glass=0)
+            self.glass_scale.set_value(0)
 
     def _on_language(self, dd, _p):
         save_cfg(language=self.langs[dd.get_selected()])
@@ -2241,7 +2287,7 @@ def apply_look_class(app, name):
     if app is None:
         return
     for w in app.get_windows():
-        if name == "aurora":
+        if name in ("aurora", "glass"):
             w.remove_css_class("look-system")
         else:
             w.add_css_class("look-system")
@@ -2372,6 +2418,11 @@ class MainWindow(Adw.ApplicationWindow):
         self._expired = False
         self._probing = False
         self._jump_q = None
+        self.browse_level = "all"
+        self.browse_year = None
+        self.browse_month = None
+        self._browse_return = None  # (level, year) do powrotu po otwarciu miesiąca z przeglądania
+        self._browse_guard = False
         self.select_mode = False
         self.selected = []
         _ctx_icons()
@@ -2387,6 +2438,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._albums_ready = False
         self.recent_albums = list(cfg.get("recent_albums", []))
         self.glass = max(0, min(100, int(cfg.get("glass", 0) or 0)))
+        log.info("glass_dbg: init self.glass=%r theme=%r", self.glass, cfg.get("theme"))
         self.viewers = weakref.WeakSet()  # wszystkie otwarte podglądy zdjęć
         self.video_player = cfg.get("video_player", "auto")
         _AUTH_HOOK[0] = self.on_auth_error
@@ -2699,6 +2751,13 @@ class MainWindow(Adw.ApplicationWindow):
         else:
             # Biblioteka: zawsze wracamy do „Wszystkich zdjęć” (nie zostajemy w ostatnio otwartym albumie)
             self.albums_back.set_visible(False)
+            self.browse_back.set_visible(False)
+            self._browse_return = None
+            if hasattr(self, "browse_seg_btns"):
+                self._browse_guard = True
+                self.browse_seg_btns["all"].set_active(True)
+                self._browse_guard = False
+                self.browse_level = "all"
             row = self.list_primary.get_row_at_index(0)
             if row is not None:
                 if self.list_primary.get_selected_row() is row and self.cur_album is row.album:
@@ -2737,8 +2796,11 @@ class MainWindow(Adw.ApplicationWindow):
             flow.append(self._album_list_row(r) if as_list else self._album_card(r, size))
         self.main_stack.set_visible_child_name("albums")
         self.wtitle.set_title(title)
-        self.wtitle.set_subtitle(tr("{0} albumów").format(len(rows)) if rows else "")
-        self._set_section(title, tr("{0} albumów").format(len(rows)) if rows else "")
+        albums_sub = (f"{len(rows)} " + plural(len(rows), ("album", "albumy", "albumów"),
+                                                ("album", "albums"), de=("Album", "Alben"),
+                                                uk=("альбом", "альбоми", "альбомів"))) if rows else ""
+        self.wtitle.set_subtitle(albums_sub)
+        self._set_section(title, albums_sub)
         self.count.set_text("")
 
     def _set_album_view(self, mode):
@@ -2758,9 +2820,12 @@ class MainWindow(Adw.ApplicationWindow):
         if hasattr(self, "sec_title"):
             self.sec_title.set_text(title)
             self.sec_sub.set_text(sub or "")
-            on = self.main_stack.get_visible_child_name() == "albums"
-            self.album_search.set_visible(on)
-            self.album_view_box.set_visible(on)
+            if hasattr(self, "album_search"):
+                on = self.main_stack.get_visible_child_name() == "albums"
+                self.album_search.set_visible(on)
+                self.album_view_box.set_visible(on)
+                if hasattr(self, "browse_seg_box"):
+                    self.browse_seg_box.set_visible(not on)
 
     def _on_album_search(self, _entry):
         # filtruje tylko kafelki; bez przepisywania tekstu do pola w menu (to cofało kursor podczas pisania)
@@ -2797,6 +2862,12 @@ class MainWindow(Adw.ApplicationWindow):
         def set_tex(tex):
             pic.set_from_paintable(tex)
             ph.set_visible(tex is None)
+            if tex is not None and self.glass and self.backdrop.tex is None:
+                try:
+                    self.backdrop.set_texture(blur_texture(tex))
+                    log.info("glass_dbg: album cover set_tex backdrop updated, glass=%r", self.glass)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("glass_dbg: album cover blur_texture failed: %r", e)
 
         set_tex(getattr(row, "cover_tex", None))
         if not hasattr(row, "cover_cbs"):
@@ -2855,6 +2926,12 @@ class MainWindow(Adw.ApplicationWindow):
         def set_tex(tex):
             pic.set_from_paintable(tex)
             ph.set_visible(tex is None)
+            if tex is not None and self.glass and self.backdrop.tex is None:
+                try:
+                    self.backdrop.set_texture(blur_texture(tex))
+                    log.info("glass_dbg: album cover set_tex backdrop updated, glass=%r", self.glass)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("glass_dbg: album cover blur_texture failed: %r", e)
 
         set_tex(getattr(row, "cover_tex", None))
         if not hasattr(row, "cover_cbs"):
@@ -3029,20 +3106,43 @@ class MainWindow(Adw.ApplicationWindow):
         self.albums_back.set_visible(False)
         self.albums_back.connect("clicked", lambda *_: self._back_to_albums())
         grid_ov.add_overlay(self.albums_back)
+        self.browse_back = Gtk.Button()
+        bb = Gtk.Box(spacing=6)
+        bb.append(Gtk.Image.new_from_icon_name("go-previous-symbolic"))
+        self.browse_back_lbl = Gtk.Label(label=tr("Wróć do przeglądania"))
+        bb.append(self.browse_back_lbl)
+        self.browse_back.set_child(bb)
+        self.browse_back.add_css_class("osd")
+        self.browse_back.add_css_class("pill")
+        self.browse_back.set_halign(Gtk.Align.START)
+        self.browse_back.set_valign(Gtk.Align.START)
+        self.browse_back.set_margin_start(12)
+        self.browse_back.set_margin_top(12)
+        self.browse_back.set_visible(False)
+        self.browse_back.connect("clicked", lambda *_: self._back_to_browse())
+        grid_ov.add_overlay(self.browse_back)
         self.main_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=150)
         self.main_stack.set_vexpand(True)
         self.main_stack.add_named(grid_ov, "grid")
+        self.main_stack.add_named(self._build_browse_view(), "browse")
         # nagłówek widoku: nazwa zakładki (Biblioteka / Albumy / Wspólne) i podpis (album, liczba albumów)
-        head = Gtk.Box(spacing=12)
+        head = Gtk.CenterBox()
         head.add_css_class("section-head")
+        titles = Gtk.Box(spacing=12)
+        titles.add_css_class("section-head-chip")
+        titles.set_halign(Gtk.Align.START)
         self.sec_title = Gtk.Label(label=tr("Biblioteka"), xalign=0)
         self.sec_title.add_css_class("section-title")
-        self.sec_sub = Gtk.Label(label="", xalign=0, ellipsize=3, hexpand=True)
+        self.sec_sub = Gtk.Label(label="", xalign=0, ellipsize=3)
         self.sec_sub.add_css_class("section-sub")
         self.sec_sub.set_valign(Gtk.Align.BASELINE)
         self.sec_title.set_valign(Gtk.Align.BASELINE)
-        head.append(self.sec_title)
-        head.append(self.sec_sub)
+        titles.append(self.sec_title)
+        titles.append(self.sec_sub)
+        head.set_start_widget(titles)
+        # przełącznik Lata / Miesiące / Dni / Wszystkie zdjęcia - na środku, jak w Zdjęciach na macOS
+        head.set_center_widget(self._build_browse_seg())
+        end = Gtk.Box(spacing=8)
         # wyszukiwarka albumów nad kafelkami (ta sama fraza co w menu po lewej)
         self.album_search = Gtk.SearchEntry(placeholder_text=tr("Szukaj albumu"))
         self.album_search.add_css_class("album-search")
@@ -3050,7 +3150,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.album_search.set_valign(Gtk.Align.CENTER)
         self.album_search.set_visible(False)
         self.album_search.connect("search-changed", self._on_album_search)
-        head.append(self.album_search)
+        end.append(self.album_search)
         # widok albumów: kafelki albo lista (zapamiętany)
         self.album_view_box = Gtk.Box(css_classes=["linked"], valign=Gtk.Align.CENTER)
         self.album_view_btns = {}
@@ -3067,7 +3167,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.album_view = load_cfg().get("album_view", "grid")
         self.album_view_btns.get(self.album_view, first).set_active(True)
         self.album_view_box.set_visible(False)
-        head.append(self.album_view_box)
+        end.append(self.album_view_box)
+        head.set_end_widget(end)
         self.sec_head = head
         right.append(head)
         right.append(self.main_stack)
@@ -3674,6 +3775,330 @@ class MainWindow(Adw.ApplicationWindow):
         for ms in (1500, 5000):  # tło przezroczystości: po załadowaniu pierwszych miniatur
             GLib.timeout_add(ms, self._update_backdrop)
 
+    # --- przeglądanie Lata / Miesiące / Dni (jak w Zdjęciach na macOS): segmentowany przełącznik
+    # na środku nagłówka, karty lat/miesięcy/dni, kliknięcie dnia skacze do zdjęć z tego dnia ---
+    def _build_browse_seg(self):
+        box = Gtk.Box(spacing=2)
+        box.add_css_class("browse-seg")
+        self.browse_seg_btns = {}
+        first = None
+        for key, label in (("all", tr("Wszystkie zdjęcia")), ("years", tr("Lata")),
+                            ("months", tr("Miesiące"))):
+            b = Gtk.ToggleButton(label=label)
+            b.add_css_class("flat")
+            if first is None:
+                first = b
+            else:
+                b.set_group(first)
+            b.connect("toggled", self._on_browse_seg_toggled, key)
+            box.append(b)
+            self.browse_seg_btns[key] = b
+        first.set_active(True)
+        first.add_css_class("active-seg")
+        self.browse_seg_box = box
+        return box
+
+    def _on_browse_seg_toggled(self, btn, key):
+        if btn.get_active():
+            btn.add_css_class("active-seg")
+        else:
+            btn.remove_css_class("active-seg")
+        if self._browse_guard or not btn.get_active():
+            return
+        if key == "all" and self.cur_album is not None and getattr(self, "_auto_fixed", False):
+            self.browse_back.set_visible(False)
+            self._browse_return = None
+            self.load_album(self.cur_album)  # porzuć skok w czasie, wróć do najnowszych od góry
+        self._set_browse_level(key)
+
+    def _build_browse_view(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.browse_crumb = Gtk.Box(spacing=4)
+        self.browse_crumb.add_css_class("browse-crumb")
+        self.browse_crumb.add_css_class("section-head-chip")
+        self.browse_crumb.set_halign(Gtk.Align.START)
+        # 24px, nie 18: to samo lewe wcięcie co duży nagłówek "Biblioteka" (padding-left .section-head),
+        # inaczej oba "chipy" nie zaczynały się w tym samym miejscu i wyglądało to na przypadek.
+        self.browse_crumb.set_margin_start(24)
+        self.browse_crumb.set_margin_top(10)
+        self.browse_crumb.set_margin_bottom(4)
+        box.append(self.browse_crumb)
+        self.browse_progress = Gtk.Label(xalign=0, visible=False)
+        self.browse_progress.add_css_class("dim-label")
+        self.browse_progress.add_css_class("caption")
+        self.browse_progress.set_halign(Gtk.Align.START)
+        self.browse_progress.set_margin_start(18)
+        self.browse_progress.set_margin_bottom(6)
+        box.append(self.browse_progress)
+        self.browse_flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                                       column_spacing=14, row_spacing=14, valign=Gtk.Align.START,
+                                       min_children_per_line=2, max_children_per_line=12)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(self.browse_flow, f"set_margin_{m}")(18)
+        sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        sw.set_vexpand(True)
+        sw.set_child(self.browse_flow)
+        box.append(sw)
+        return box
+
+    def _set_browse_level(self, level, year=None, month=None):
+        if year is not None:
+            self.browse_year = year
+        if month is not None:
+            self.browse_month = month
+        self.browse_level = level
+        self._browse_guard = True
+        self.browse_seg_btns[level].set_active(True)
+        self._browse_guard = False
+        if level == "all":
+            self.browse_year = None
+            self.browse_month = None
+            self.main_stack.set_visible_child_name("grid")
+            self._set_section(tr("Biblioteka"), tr("Wszystkie zdjęcia"))
+            return
+        buckets = self._browse_buckets()
+        if level == "months" and self.browse_year is None:
+            self.browse_year = max(buckets) if buckets else None
+        self.main_stack.set_visible_child_name("browse")
+        sub = tr("Lata") if level == "years" else (
+            f"{tr('Miesiące')} · {self.browse_year}" if self.browse_year is not None else tr("Miesiące"))
+        self._set_section(tr("Biblioteka"), sub)
+        self._update_browse_crumb()
+        self._rebuild_browse_cards(force=True)
+        self._browse_start_scan()
+
+    def _browse_buckets(self):
+        return getattr(self, "_browse_scan_data", {})
+
+    def _browse_start_scan(self):
+        """Zlicza lata/miesiące/dni skanując metadane CAŁEJ biblioteki równolegle (jak mapa „gdzie byłem”),
+        niezależnie od leniwego, sekwencyjnego wczytywania siatki zdjęć - dzięki temu starsze lata
+        pojawiają się w sekundy, a nie dopiero gdy siatka doczyta się do nich po kolei."""
+        album = self.cur_album
+        if album is None:
+            return
+        if getattr(self, "_browse_scan_album", None) is album and (
+                getattr(self, "_browse_scan_running", False) or getattr(self, "_browse_scan_data", None)):
+            self._browse_tick(self._browse_scan_gen)  # ten album już skanujemy/zeskanowaliśmy - tylko odśwież
+            return
+        self._browse_scan_gen = getattr(self, "_browse_scan_gen", 0) + 1
+        gen = self._browse_scan_gen
+        self._browse_scan_stop = False
+        self._browse_scan_running = True
+        self._browse_scan_album = album
+        self._browse_scan_data = {}
+        self._browse_scan_checked = 0
+        try:
+            self._browse_scan_total = len(album)
+        except Exception:  # noqa: BLE001
+            self._browse_scan_total = 0
+
+        def checked(k):
+            self._browse_scan_checked = k
+
+        def work():
+            pending = []
+            last_push = time.monotonic()
+            try:
+                for a, d in self.icloud.iter_dates_fast(
+                        album, on_checked=checked, should_stop=lambda: gen != self._browse_scan_gen):
+                    if d is None:
+                        continue
+                    pending.append((a, d))
+                    now = time.monotonic()
+                    if len(pending) >= 200 or now - last_push > 0.4:
+                        batch, pending = pending, []
+                        GLib.idle_add(self._browse_scan_merge, gen, batch)
+                        last_push = now
+            except Exception:  # noqa: BLE001
+                log.warning("skan dat biblioteki nieudany", exc_info=True)
+            if pending:
+                GLib.idle_add(self._browse_scan_merge, gen, pending)
+            GLib.idle_add(self._browse_scan_finished, gen)
+
+        threading.Thread(target=work, daemon=True).start()
+        self._browse_tick(gen)
+
+    def _browse_scan_merge(self, gen, batch):
+        if gen != self._browse_scan_gen:
+            return False
+        data = self._browse_scan_data
+        for a, d in batch:
+            y = data.setdefault(d.year, {"count": 0, "first": a, "months": {}})
+            y["count"] += 1
+            m = y["months"].setdefault(d.month, {"count": 0, "first": a, "days": {}})
+            m["count"] += 1
+            dd = m["days"].setdefault(d.day, {"count": 0, "first": a})
+            dd["count"] += 1
+        return False
+
+    def _browse_scan_finished(self, gen):
+        if gen == self._browse_scan_gen:
+            self._browse_scan_running = False
+            self._browse_tick(gen)
+        return False
+
+    def _browse_tick(self, gen):
+        if gen != getattr(self, "_browse_scan_gen", -1) or self.browse_level == "all":
+            return False
+        self._rebuild_browse_cards()
+        self._update_browse_progress()
+        if getattr(self, "_browse_scan_running", False):
+            GLib.timeout_add(400, lambda: self._browse_tick(gen))
+        return False
+
+    def _update_browse_progress(self):
+        if getattr(self, "_browse_scan_running", False):
+            total = self._browse_scan_total
+            checked = min(self._browse_scan_checked, total) if total else self._browse_scan_checked
+            self.browse_progress.set_text(
+                tr("Wczytuję zdjęcia z iCloud, żeby pokazać wszystkie lata/miesiące… ({0}/{1})")
+                .format(checked, total) if total else
+                tr("Wczytuję zdjęcia z iCloud, żeby pokazać wszystkie lata/miesiące… ({0})").format(checked))
+            self.browse_progress.set_visible(True)
+        else:
+            self.browse_progress.set_visible(False)
+
+    def _update_browse_crumb(self):
+        box = self.browse_crumb
+        while (c := box.get_first_child()) is not None:
+            box.remove(c)
+        if self.browse_level != "years":
+            back = Gtk.Button.new_from_icon_name("go-previous-symbolic")
+            back.add_css_class("flat")
+            back.set_tooltip_text(tr("Wstecz"))
+            back.connect("clicked", lambda *_: self._set_browse_level("years"))
+            box.append(back)
+
+        def add(text, cb, current):
+            if cb is not None:
+                b = Gtk.Button(label=text)
+                b.add_css_class("flat")
+                b.connect("clicked", lambda *_: cb())
+                box.append(b)
+            else:
+                lbl = Gtk.Label(label=text)
+                if current:
+                    lbl.add_css_class("heading")
+                box.append(lbl)
+            if not current:
+                sep = Gtk.Label(label="›")
+                sep.add_css_class("dim-label")
+                box.append(sep)
+
+        top_current = self.browse_level == "years"
+        add(tr("Biblioteka"), None if top_current else (lambda: self._set_browse_level("years")), top_current)
+        if self.browse_level == "months" and self.browse_year is not None:
+            add(str(self.browse_year), None, True)
+
+    def _rebuild_browse_cards(self, force=False):
+        buckets = self._browse_buckets()
+        level = self.browse_level
+        if level == "years":
+            items = [(y, buckets[y]) for y in sorted(buckets, reverse=True)]
+        else:
+            months = buckets.get(self.browse_year, {}).get("months", {})
+            items = [(m, months[m]) for m in sorted(months, reverse=True)]
+        sig = (level, self.browse_year, tuple((k, v["count"]) for k, v in items))
+        if not force and sig == getattr(self, "_browse_sig", None):
+            return  # nic się nie zmieniło - nie burzymy siatki kart (migotanie miniatur)
+        self._browse_sig = sig
+        flow = self.browse_flow
+        while (c := flow.get_first_child()) is not None:
+            flow.remove(c)
+        if level == "years":
+            for y, data in items:
+                flow.append(self._browse_card(
+                    "", data["count"], data["first"],
+                    lambda y=y: self._set_browse_level("months", year=y), big_label=str(y)))
+        else:
+            for m, data in items:
+                label = f"{month_names()[m - 1]} {self.browse_year}"
+                flow.append(self._browse_card(
+                    label, data["count"], data["first"],
+                    lambda m=m: self._browse_open_month(m)))
+
+    def _browse_open_month(self, m):
+        from datetime import datetime
+        import calendar
+        y = self.browse_year
+        start = datetime(y, m, 1)
+        last_day = calendar.monthrange(y, m)[1]
+        end = datetime(y, m, last_day, 23, 59, 59)
+        self._browse_return = ("months", y)
+        self._do_jump(start, end, f"{month_names()[m - 1]} {y}")
+        self.main_stack.set_visible_child_name("grid")
+        self.browse_back.set_visible(True)
+
+    def _back_to_browse(self):
+        self.browse_back.set_visible(False)
+        level, year = self._browse_return or ("years", None)
+        self._browse_return = None
+        self._set_browse_level(level, year=year)
+
+    def _browse_card(self, label_text, count, asset, on_click, big_label=None):
+        btn = Gtk.Button()
+        btn.add_css_class("flat")
+        btn.add_css_class("browse-card")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        size = max(140, min(260, self.tile_size if hasattr(self, "tile_size") else 180))
+        # Gtk.Image o stałym rozmiarze (jak w _album_card): duże zdjęcie jest rysowane w wymiarze
+        # kafelka, ale - w przeciwieństwie do Gtk.Picture - nie rozpycha kafelka do swojej
+        # pełnej rozdzielczości, więc wszystkie karty zostają tego samego, kwadratowego rozmiaru.
+        pic = Gtk.Image()
+        pic.set_pixel_size(size)
+        pic.set_size_request(size, size)
+        pic.add_css_class("thumb")
+        ov = Gtk.Overlay()
+        ov.set_overflow(Gtk.Overflow.HIDDEN)
+        ov.set_halign(Gtk.Align.CENTER)
+        ov.set_child(pic)
+        if big_label:
+            lbl = Gtk.Label(label=big_label, halign=Gtk.Align.START, valign=Gtk.Align.END)
+            lbl.add_css_class("yearlabel")
+            ov.add_overlay(lbl)
+        box.append(ov)
+        if label_text:
+            cap = Gtk.Label(label=label_text, xalign=0.5, halign=Gtk.Align.FILL, hexpand=True)
+            cap.set_ellipsize(3)  # Pango.EllipsizeMode.END
+            cap.add_css_class("caption-heading")
+            box.append(cap)
+        word = plural(count, ("zdjęcie", "zdjęcia", "zdjęć"), ("photo", "photos"),
+                      de=("Foto", "Fotos"), uk=("фото", "фото", "фото"))
+        sub = Gtk.Label(label=f"{count} {word}", xalign=0.5, halign=Gtk.Align.FILL, hexpand=True)
+        sub.set_ellipsize(3)
+        sub.add_css_class("dim-label")
+        sub.add_css_class("caption-heading")
+        box.append(sub)
+        btn.set_child(box)
+        btn.connect("clicked", lambda *_: on_click())
+        if asset is not None:
+            self._browse_fetch_thumb(pic, asset)
+        return btn
+
+    def _browse_fetch_thumb(self, pic, asset):
+        tex = self.tex.get(asset.id)
+        if tex is not None:
+            pic.set_from_paintable(tex)
+            return
+
+        def work():
+            return make_texture(self.icloud.fetch(asset, "thumb"))
+
+        fut = POOL.submit(work)
+
+        def done(f):
+            if f.cancelled() or f.exception():
+                return
+            GLib.idle_add(self._browse_apply_thumb, pic, asset, f.result())
+
+        fut.add_done_callback(done)
+
+    def _browse_apply_thumb(self, pic, asset, tex):
+        self.tex.put(asset.id, tex)
+        pic.set_from_paintable(tex)
+        return False
+
     def _build_grid(self):
         self.grid_view = Gtk.GridView(model=Gtk.NoSelection(model=self.store),
                                       factory=self._make_factory())
@@ -3917,6 +4342,9 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _apply(self, tile, obj, tex):
         self.tex.put(obj.asset.id, tex)
+        if self.glass and self.backdrop.tex is None:
+            log.info("glass_dbg: _apply triggers _update_backdrop, glass=%r", self.glass)
+            self._update_backdrop()
         real = tex.get_width() / max(1, tex.get_height())
         # korekta tylko przy zamienionej orientacji (pion/poziom); kwadratowe miniatury
         # nie mogą zepsuć układu, więc samo „inne proporcje” nie wystarcza
@@ -3975,6 +4403,17 @@ class MainWindow(Adw.ApplicationWindow):
             v.close()
         self.gen += 1
         gen = self.gen
+        if album is not self.cur_album:
+            # inny album: porzuć skan lat/miesięcy poprzedniego i wróć do „Wszystkie zdjęcia”.
+            # Dla tego samego albumu (np. skok do miesiąca z widoku Lata/Miesiące) zostawiamy
+            # skan i stan przeglądania - inaczej powrót do Lat/Miesięcy zaczynałby skan od zera.
+            self._browse_scan_gen = getattr(self, "_browse_scan_gen", 0) + 1
+            self._browse_scan_album = None
+            self._browse_scan_running = False
+            if getattr(self, "browse_level", "all") != "all":
+                self._set_browse_level("all")
+            self.browse_back.set_visible(False)
+            self._browse_return = None
         self.cur_album = album
         self.total = None
         self.exhausted = False
@@ -5041,12 +5480,16 @@ class MainWindow(Adw.ApplicationWindow):
         if getattr(self, "_glass_provider", None) is None:
             self._glass_provider = Gtk.CssProvider()
             Gtk.StyleContext.add_provider_for_display(
+                # +2, nie +1: motyw Szklany (aurora.py) ładuje swoje reguły tła/paneli na +1 i mimo
+                # mniejszej specyficzności selektorów, w praktyce potrafił wygrywać przez kolejność
+                # dodania providera - stąd realny brak przezroczystości wyłącznie pod tym motywem.
                 Gdk.Display.get_default(), self._glass_provider,
-                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2)
         if level == 0:
             self.remove_css_class("glass")
             self._glass_provider.load_from_data(b"")
             self.backdrop.set_strength(0.0)
+            self.backdrop.set_fallback(None)
             return
         k = level / 100.0
         # Aplikacja nie potrafi rozmyć pulpitu za oknem, więc to, co jest pod spodem, byłoby ostre i nakładałoby się
@@ -5054,27 +5497,59 @@ class MainWindow(Adw.ApplicationWindow):
         # a panele z tekstem zawsze mają co najmniej 75% krycia.
         win_a = 1.0 - 0.60 * k            # tło okna (marginesy, szczeliny): do 40% krycia
         panel_a = 1.0 - 0.25 * k          # panele (nagłówek, paski): min. 75% krycia
-        # libadwaita >= 1.6: @window_bg_color/@headerbar_bg_color to stałe, NIE śledzą zmiennych CSS, które
-        # nadpisuje motyw (Aurora) – stąd var() + color-mix; starsze wersje znają tylko @define-color.
-        if (Adw.get_major_version(), Adw.get_minor_version()) >= (1, 6):
-            def tint(name, a):
-                return f"color-mix(in srgb, var(--{name.replace('_', '-')}-color) {a * 100:.1f}%, transparent)"
-        else:
-            def tint(name, a):
-                return f"alpha(@{name}_color, {a:.3f})"
+        # var(--window-bg-color)/color-mix() i @window_bg_color/alpha() zależą od tego, czy akurat ta wersja
+        # GTK/libadwaita rozpoznaje daną zmienną/funkcję CSS w tym konkretnym kontekście – w praktyce zdarzało się,
+        # że cicho się nie stosowały (żadnego błędu, po prostu brak koloru), więc zamiast tego: twarde rgba(),
+        # jasne lub ciemne zależnie od Adw.StyleManager - zawsze działa, niezależnie od wersji/motywu systemowego.
+        dark = Adw.StyleManager.get_default().get_dark()
+        base = (23, 24, 30) if dark else (238, 239, 243)
+        self.backdrop.set_fallback((base[0] / 255, base[1] / 255, base[2] / 255, 1.0))
+
+        def tint(a):
+            r, g, b = base
+            return f"rgba({r}, {g}, {b}, {a:.3f})"
+
         css = (
-            f"window.glass.background {{ background-color: {tint('window_bg', win_a)}; }}\n"
-            f"window.glass headerbar {{ background-color: {tint('headerbar_bg', panel_a)};"
+            f"window.glass.background {{ background-color: {tint(win_a)}; }}\n"
+            f"window.glass headerbar {{ background-color: {tint(panel_a)};"
             f" box-shadow: none; }}\n"
             "window.glass .navigation-sidebar, window.glass scrolledwindow, window.glass gridview,"
-            " window.glass listview, window.glass paned, window.glass stack, window.glass .view"
+            " window.glass listview, window.glass paned, window.glass stack, window.glass .view,"
+            " window.glass flowbox, window.glass flowboxchild, window.glass viewport"
+            # FlowBox (Albumy, Lata/Miesiące) nie scrolluje się samo, więc ScrolledWindow owija je w
+            # niewidoczny GtkViewport - w przeciwieństwie do GridView (Biblioteka), który scrolluje się
+            # sam i takiego viewportu nigdy nie dostaje. Bez tej reguły tylko ten viewport zostawał
+            # nieprzezroczysty, więc akurat w Albumach/Lata-Miesiące pod spodem nic nie było widać.
             " { background-color: transparent; }\n"
             f"window.glass actionbar > revealer > box, window.glass .text-panel {{ background-color:"
-            f" {tint('window_bg', panel_a)}; }}\n"
+            f" {tint(panel_a)}; }}\n"
+            # Jak w Aurorze: duży nagłówek ("Biblioteka" / podpis) i okruszynka Lata/Miesiące stały
+            # bezpośrednio na rozmytym zdjęciu, bez własnego nieprzezroczystego podłoża - a poświata
+            # w kolorze przeciwnym do tekstu nie pomaga, gdy akurat pod spodem jest jasny/ciemny
+            # fragment zdjęcia tej samej barwy co poświata (stąd "czarny tekst na białym tle, który
+            # się zlewa"). Dają więc stały, nieprzezroczysty "chip" pod tekstem - kolor tekstu wtedy
+            # kontrastuje tylko z NASZYM znanym kolorem panelu, nigdy z przypadkową treścią zdjęcia.
+            f"window.glass .section-head-chip {{ background-color: {tint(panel_a)};"
+            f" padding: 4px 12px; }}\n"
+            + (("window.glass .section-title, window.glass .browse-crumb label,"
+                " window.glass .browse-crumb button { color: #14151a; }\n"
+                "window.glass .section-sub { color: alpha(#14151a, 0.75); }\n")
+               if not dark else
+               ("window.glass .section-title, window.glass .browse-crumb label,"
+                " window.glass .browse-crumb button { color: #f2f3f7; }\n"
+                "window.glass .section-sub { color: alpha(#f2f3f7, 0.75); }\n"))
         )
         self._glass_provider.load_from_data(css.encode())
         self.add_css_class("glass")
-        self.backdrop.set_strength(0.25 + 0.40 * k)  # 25-65%: mocne rozmycie maskuje to, co pod oknem
+        log.info("glass_dbg: set_glass level=%d has_class=%r strength_will_be=%.2f win_a=%.2f panel_a=%.2f css=%r",
+                  level, self.has_css_class("glass"),
+                  (0.45 + 0.50 * k) if getattr(getattr(self.get_application(), "look", None), "name", None) == "glass" else (0.25 + 0.40 * k),
+                  win_a, panel_a, css)
+        # Mocniejszy blur tylko dla motywu Szklany - przy Systemowym/Aurorze suwak ma działać jak dotąd.
+        if getattr(getattr(self.get_application(), "look", None), "name", None) == "glass":
+            self.backdrop.set_strength(0.45 + 0.50 * k)  # 45-95%
+        else:
+            self.backdrop.set_strength(0.25 + 0.40 * k)  # 25-65%, jak dotąd
         self._update_backdrop()
 
     def _update_backdrop(self):
@@ -5085,9 +5560,13 @@ class MainWindow(Adw.ApplicationWindow):
             if tex is not None:
                 try:
                     self.backdrop.set_texture(blur_texture(tex))
+                    log.info("glass_dbg: _update_backdrop set texture OK (i=%d)", i)
                 except Exception as e:  # noqa: BLE001
                     log.warning("tło przezroczystości: %r", e)
                 break
+        else:
+            log.info("glass_dbg: _update_backdrop found no cached texture among first %d items",
+                      min(8, self.store.get_n_items()))
         return False
 
     # --- usuwanie zdjęć (do „Ostatnio usunięte”, z potwierdzeniem u Apple) ---
@@ -5470,6 +5949,9 @@ class App(Adw.Application):
         win = self.props.active_window
         if win is None:
             win = MainWindow(self)
+            if self._look_name == "glass" and win.glass == 0:
+                win.set_glass(39)
+                save_cfg(glass=39)
             if PICK is None and os.environ.get("ICLOUD_PHOTOS_NO_SPLASH") != "1" and not os.environ.get("TEST_TMP"):
                 try:
                     from splash import Splash

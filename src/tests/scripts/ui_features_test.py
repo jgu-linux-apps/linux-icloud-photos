@@ -106,14 +106,17 @@ def popover_of(widget):
     pops=[c for c in kids(widget) if isinstance(c, Gtk.Popover)]
     return pops[-1] if pops else None
 
-def alphas(widget, points):
-    """Przezroczystość (kanał alfa 0-255) wyrenderowanego okna w podanych punktach."""
+def pixels(widget, points):
+    """(r,g,b,a) 0-255 wyrenderowanego okna w podanych punktach."""
     p = Gtk.WidgetPaintable.new(widget); w, h = widget.get_width(), widget.get_height()
     snap = Gtk.Snapshot(); p.snapshot(snap, w, h)
     tex = widget.get_native().get_renderer().render_texture(snap.to_node(), None)
     d = Gdk.TextureDownloader.new(tex); d.set_format(Gdk.MemoryFormat.R8G8B8A8)
     data, stride = d.download_bytes(); b = data.get_data()
-    return [b[y * stride + x * 4 + 3] for x, y in points]
+    return [tuple(b[y * stride + x * 4 + i] for i in range(4)) for x, y in points]
+def alphas(widget, points):
+    """Kanał alfa (0-255) wyrenderowanego okna w podanych punktach."""
+    return [c[3] for c in pixels(widget, points)]
 class FakeR(Fake12):
     refreshes = 0
     refresh_fail = False
@@ -189,19 +192,26 @@ class T(Adw.Application):
         w=self.win; self.pts=[(130, 450), (700, 8)]
         step("glass_off_by_default", lambda: (w.glass, w.has_css_class("glass"), w.backdrop.strength))
         step("glass_off_window_opaque", lambda: [a == 255 for a in alphas(w, self.pts)])
+        self.off_px = pixels(w, self.pts)
         w.set_glass(80); later(900, self.f)
     def f(self):
+        # Okno musi zostać w pełni nieprzezroczyste na każdym poziomie (realna przezroczystość
+        # pozwalała kompozytorowi pokazywać to, co jest naprawdę za oknem, zamiast rozmytego zdjęcia) -
+        # "szklany" efekt to wyłącznie zmiana koloru/jasności z naszego mieszania, nigdy kanału alfa.
         w=self.win
         step("glass_on_class_and_backdrop", lambda: (w.glass, w.has_css_class("glass"), w.backdrop.strength > 0, w.backdrop.tex is not None))
-        step("glass_on_window_translucent", lambda: [a < 255 for a in alphas(w, self.pts)])
-        step("glass_on_not_fully_transparent", lambda: [a > 60 for a in alphas(w, self.pts)])
+        step("glass_on_window_still_opaque", lambda: [a == 255 for a in alphas(w, self.pts)])
+        on_px = pixels(w, self.pts)
+        step("glass_on_color_shifted_from_off", lambda: [abs(sum(on[:3]) - sum(off[:3])) > 10 for on, off in zip(on_px, self.off_px)])
         w.set_glass(20); later(700, self.f2)
     def f2(self):
-        w=self.win; self.a20=alphas(w, self.pts)[0]; w.set_glass(100); later(700, self.f3)
+        w=self.win; self.px20=pixels(w, self.pts); w.set_glass(100); later(700, self.f3)
     def f3(self):
-        w=self.win; a100=alphas(w, self.pts)[0]
-        step("glass_100_more_transparent_than_20_but_still_readable", lambda: (self.a20 > a100, a100 >= 190))
-        step("glass_100_header_and_sidebar_readable", lambda: [a >= 190 for a in alphas(w, self.pts)])
+        w=self.win; px100=pixels(w, self.pts)
+        dist20 = [abs(sum(p[:3]) - sum(off[:3])) for p, off in zip(self.px20, self.off_px)]
+        dist100 = [abs(sum(p[:3]) - sum(off[:3])) for p, off in zip(px100, self.off_px)]
+        step("glass_100_shifts_color_more_than_20", lambda: dist100[0] >= dist20[0])
+        step("glass_always_opaque_at_any_level", lambda: alphas(w, self.pts) == [255, 255])
         d=A.SettingsDialog(w); d.present(); self.d=d
         step("settings_has_glass_scale", lambda: (d.glass_scale.get_value(), d.glass_scale.get_adjustment().get_upper()))
         d.glass_scale.set_value(40)

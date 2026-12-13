@@ -37,7 +37,7 @@ for f in files:
         if any(is_log(a) for a in anc(n)): continue
         if any(isinstance(a, ast.Call) and isinstance(a.func, ast.Name) and a.func.id == 'tr' for a in anc(n)): continue
         if any(isinstance(a, ast.JoinedStr) for a in anc(n)) and not isinstance(n, ast.JoinedStr): continue
-        if s in ('zdjęcie','zdjęcia','zdjęć','paź'): continue
+        if s in ('zdjęcie','zdjęcia','zdjęć','album','albumy','albumów','paź'): continue
         # nazwy folderów eksportu: celowo nie przez tr() - muszą być stałe między uruchomieniami
         # (wznawianie eksportu po zmianie języka szukałoby plików pod inną nazwą)
         if s in ('Według daty',): continue

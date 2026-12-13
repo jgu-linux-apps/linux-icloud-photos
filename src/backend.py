@@ -899,10 +899,15 @@ class ICloud:
             log.info("albumy udostępnione niedostępne: %r", e)
             return []
         out = []
+        my_dsid = str(getattr(self.api, "params", {}).get("dsid", ""))
         for a in streams:
             name = getattr(a, "name", "") or getattr(a, "title", "") or ""
+            owner = str(getattr(a, "owner_dsid", "") or "")
+            log.info("album udostępniony: %r (owner_dsid=%s, to ja=%s)",
+                      name, owner, owner == my_dsid)
             if name:
                 out.append((name, a))
+        log.info("albumów udostępnionych znalezionych: %d", len(out))
         return sorted(out, key=lambda t: t[0].lower())
 
     def iter_geo(self, album, limit: int = 30000, on_checked=None):
@@ -970,6 +975,57 @@ class ICloud:
                         on_checked(min(checked[0], total))
             except Exception as e:  # noqa: BLE001
                 log.warning("mapa: zakres %d-%d przerwany: %r", start, end, e)
+            finally:
+                q.put(None)
+
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            ranges = [(i * span, min(total, (i + 1) * span)) for i in range(workers) if i * span < total]
+            for r in ranges:
+                ex.submit(work, *r)
+            left = len(ranges)
+            while left:
+                item = q.get()
+                if item is None:
+                    left -= 1
+                else:
+                    yield item
+
+    def iter_dates_fast(self, album, workers: int = 12, page: int = 200, on_checked=None, should_stop=None):
+        """Jak iter_geo_fast, ale bez filtrowania po GPS: oddaje (asset, data) dla każdego zdjęcia.
+        Używane do szybkiego zliczenia lat/miesięcy/dni bez czekania na leniwe, sekwencyjne
+        wczytywanie całej biblioteki do siatki."""
+        import copy
+        import queue
+        from concurrent.futures import ThreadPoolExecutor
+
+        from pyicloud.services.photos import DirectionEnum
+
+        total = len(album)
+        if not total:
+            return
+        span = -(-total // workers)
+        q = queue.Queue()
+        checked = [0]
+        lock = threading.Lock()
+
+        def work(start, end):
+            al = copy.copy(album)
+            off = start
+            try:
+                while off < end and not (should_stop and should_stop()):
+                    n = 0
+                    for a in al._get_photos_at(off, DirectionEnum.ASCENDING, min(page, end - off)):
+                        n += 1
+                        q.put((a, self.asset_date(a)))
+                    if n == 0:
+                        break
+                    off += n
+                    with lock:
+                        checked[0] += n
+                    if on_checked:
+                        on_checked(min(checked[0], total))
+            except Exception as e:  # noqa: BLE001
+                log.warning("zliczanie dat: zakres %d-%d przerwany: %r", start, end, e)
             finally:
                 q.put(None)
 
