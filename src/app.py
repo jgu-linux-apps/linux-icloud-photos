@@ -97,9 +97,9 @@ entry.album-search { border-radius: 999px; padding: 2px 12px; min-height: 34px;
                      box-shadow: none; transition: background-color 150ms, border-color 150ms; }
 entry.album-search:focus-within { background-color: alpha(currentColor, 0.12); border-color: alpha(@accent_bg_color, 0.8);
                                   box-shadow: 0 0 0 3px alpha(@accent_bg_color, 0.25); }
-.section-head { padding: 14px 24px 2px 24px; }
-.section-title { font-size: 1.9em; font-weight: 800; letter-spacing: -0.01em; }
-.section-sub { font-size: 1.05em; opacity: 0.6; }
+.section-head { padding: 10px 24px 2px 24px; }
+.section-title { font-size: 1.4em; font-weight: 800; letter-spacing: -0.01em; }
+.section-sub { font-size: 0.95em; opacity: 0.6; }
 .section-head-chip { border-radius: 10px; }
 button.albumcard { padding: 6px; border-radius: 14px; }
 .albumcard-pic { border-radius: 12px; background-color: alpha(currentColor, 0.08); }
@@ -140,7 +140,7 @@ window.look-system listview.rowsview .phototile { border-radius: 10px; transitio
 .livebadge { color: white; background-color: rgba(0,0,0,0.55); font-size: 9px;
              font-weight: bold; padding: 1px 6px; border-radius: 6px; margin: 6px; }
 .browse-seg { background-color: alpha(currentColor, 0.09); border-radius: 7px; padding: 2px; }
-.browse-seg button { min-width: 0; padding: 5px 14px; border-radius: 5px; }
+.browse-seg button { min-width: 0; padding: 4px 12px; border-radius: 5px; font-size: 0.9em; }
 .browse-seg button.active-seg { background-color: @window_bg_color; box-shadow: 0 1px 2px alpha(black, 0.15); }
 .browse-card { border-radius: 10px; transition: box-shadow 150ms; }
 .browse-card:hover { box-shadow: 0 0 0 2px @window_bg_color, 0 0 0 4px alpha(@accent_bg_color, 0.85); }
