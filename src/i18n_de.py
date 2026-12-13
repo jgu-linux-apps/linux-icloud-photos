@@ -417,4 +417,8 @@ DE = {
     "Delete photo (Delete)": "Foto löschen (Entf)",
     "Delete…": "Löschen…",
     "{0}: Apple did not confirm the deletion": "{0}: Apple hat das Löschen nicht bestätigt",
+    "Fullscreen (F)": "Vollbild (F)",
+    "Exit fullscreen (F)": "Vollbild beenden (F)",
+    "Fullscreen": "Vollbild",
+    "Exit fullscreen": "Vollbild beenden",
 }

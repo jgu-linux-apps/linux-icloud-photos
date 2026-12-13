@@ -1,6 +1,6 @@
 # Linux iCloud Photos
 
-**Current version: 1.1.0 (2026-12-13)**
+**Current version: 1.1.2 (2026-12-13)**
 
 Created by: JGu  
 Supported by Claude
@@ -186,6 +186,7 @@ All commands below are run inside `src/`.
 
 ## Version history
 
+- 1.1.2: Fullscreen for the photo/video viewer - hiding the whole window chrome (title bar, Years/Months tabs, sidebar), not just maximising - now has a button (top-right, next to the other viewer controls), a right-click menu entry, and a left-click on the photo or video itself (a single click, so it doesn't interfere with the double-click zoom); Esc still exits it.
 - 1.1.0: Browse your library by Years or Months, like in Photos on macOS: a segmented control at the top of the library view, square year/month cards you click to drill down (with a breadcrumb and back button), landing on the matching photos; counts come from a fast parallel scan of the whole library. Added a new "Glass" theme (alongside System and Aurora) with frosted translucent panels and a real blurred-photo window backdrop, in light and dark variants (opaque on every supported GTK version, including Ubuntu 24.04 LTS), with the "Library" heading and breadcrumb sitting on a solid, fixed-contrast background chip so they stay readable regardless of the photo behind them. Fixed Polish plural grammar for the album-folder subtitle ("1 album" / "3 albumy" / "5 albumów").
 - 1.0.8: Export the whole library in original quality to a folder you choose, organised both by date (YYYY/MM) and by album, including Hidden and shared albums, without downloading anything twice; Live Photos' video part is exported too; the export is resumable (Settings → "Export the whole library…").
 - 1.0.7: Bugfix: the viewer's "Next" arrow (and the `→` key) did nothing at the edge of a still-loading album, even though it looked enabled - it now fetches the next batch and moves on once it arrives. Also: the filename/number caption over the photo or video no longer stays on screen all the time - it fades out after a few seconds and comes back on mouse movement or when you move to another photo.

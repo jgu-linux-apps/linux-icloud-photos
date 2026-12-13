@@ -417,4 +417,8 @@ UK = {
     "Delete photo (Delete)": "Видалити фото (Delete)",
     "Delete…": "Видалити…",
     "{0}: Apple did not confirm the deletion": "{0}: Apple не підтвердив видалення",
+    "Fullscreen (F)": "Повний екран (F)",
+    "Exit fullscreen (F)": "Вийти з повного екрана (F)",
+    "Fullscreen": "Повний екран",
+    "Exit fullscreen": "Вийти з повного екрана",
 }

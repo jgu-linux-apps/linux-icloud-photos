@@ -481,6 +481,8 @@ class ZoomView(Gtk.ScrolledWindow):
         click.set_button(1)
         click.connect("pressed", self._on_click)
         self.add_controller(click)
+        self.on_single_click = None
+        self._click_timeout = 0
 
         self.on_longpress = None
         self.on_context = None
@@ -593,7 +595,22 @@ class ZoomView(Gtk.ScrolledWindow):
 
     def _on_click(self, _g, n, x, y):
         if n == 2:
+            if self._click_timeout:
+                GLib.source_remove(self._click_timeout)
+                self._click_timeout = 0
             self.set_zoom(1.0 if self.zoom > 1.0 else 2.5, x, y)
+        elif n == 1 and self.on_single_click and self.zoom <= 1.0:
+            # opóźnienie, żeby nie uruchamiać pełnego ekranu przy dwukliku (zoom)
+            if self._click_timeout:
+                GLib.source_remove(self._click_timeout)
+            self._click_timeout = GLib.timeout_add(
+                Gtk.Settings.get_default().get_property("gtk-double-click-time"), self._fire_single_click)
+
+    def _fire_single_click(self):
+        self._click_timeout = 0
+        if self.on_single_click:
+            self.on_single_click()
+        return GLib.SOURCE_REMOVE
 
     def _drag_begin(self, _g, _x, _y):
         self._drag0 = (self.get_hadjustment().get_value(),
@@ -625,9 +642,19 @@ class Viewer(Gtk.Window):
         self.zv = ZoomView(self._on_zoom)
         self.zv.on_longpress = lambda: self.play_live()  # przytrzymaj = Live Photo
         self.zv.on_context = lambda x, y: self.win.show_context_menu(
-            self.zv, x, y, self.store.get_item(self.index))
+            self.zv, x, y, self.store.get_item(self.index), viewer=self)
+        self.zv.on_single_click = self.toggle_fs  # klik na zdjęciu (bez zoomu) = pełny ekran
         self.video = Gtk.Video()
         self.video.set_autoplay(True)
+        vid_click = Gtk.GestureClick()
+        vid_click.set_button(1)
+        vid_click.connect("pressed", lambda *_: self.toggle_fs())  # klik na wideo = pełny ekran
+        self.video.add_controller(vid_click)
+        vid_rc = Gtk.GestureClick()
+        vid_rc.set_button(3)
+        vid_rc.connect("pressed", lambda g, n, x, y: self.win.show_context_menu(
+            self.video, x, y, self.store.get_item(self.index), viewer=self))
+        self.video.add_controller(vid_rc)
         self.stack = Gtk.Stack()
         self.stack.add_named(self.zv, "img")
         self.stack.add_named(self.video, "vid")
@@ -725,6 +752,12 @@ class Viewer(Gtk.Window):
         self.trash_btn.set_tooltip_text(tr("Usuń zdjęcie (Delete)"))
         self.trash_btn.connect("clicked", lambda *_: self._delete_current())
 
+        self.fs_btn = Gtk.Button(icon_name="view-fullscreen-symbolic")
+        self.fs_btn.add_css_class("osd")
+        self.fs_btn.add_css_class("circular")
+        self.fs_btn.set_tooltip_text(tr("Pełny ekran (F)"))
+        self.fs_btn.connect("clicked", lambda *_: self.toggle_fs())
+
         topbar = Gtk.Box(spacing=8)
         topbar.set_halign(Gtk.Align.END)
         topbar.set_valign(Gtk.Align.START)
@@ -736,7 +769,7 @@ class Viewer(Gtk.Window):
         self.show_btn.set_tooltip_text(tr("Pokaz slajdów od tego zdjęcia"))
         self.show_btn.connect("clicked", lambda *_: self._start_slideshow_here())
         for w in (self.live_btn, self.show_btn, self.rot_btn, self.fav_btn, self.album_btn,
-                  self.trash_btn, self.info_btn):
+                  self.trash_btn, self.fs_btn, self.info_btn):
             topbar.append(w)
 
         # poprzednie / następne zdjęcie (strzałki ← → robią to samo)
@@ -792,6 +825,9 @@ class Viewer(Gtk.Window):
             self.unfullscreen()
         else:
             self.fullscreen()
+        on = self.is_fullscreen()
+        self.fs_btn.set_icon_name("view-restore-symbolic" if on else "view-fullscreen-symbolic")
+        self.fs_btn.set_tooltip_text(tr("Zamknij pełny ekran (F)") if on else tr("Pełny ekran (F)"))
 
     def on_key(self, _c, keyval, _code, _state):
         on_video = self.stack.get_visible_child_name() == "vid"
@@ -807,7 +843,7 @@ class Viewer(Gtk.Window):
             self.toggle_fs()
         elif keyval == Gdk.KEY_Escape:
             if self.is_fullscreen():
-                self.unfullscreen()
+                self.toggle_fs()
             else:
                 self.close()
         elif keyval in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add, Gdk.KEY_asterisk):
@@ -1352,11 +1388,15 @@ class EmbeddedViewer(Viewer):
 
     def fullscreen(self):
         self.win.sidebar_scroller.set_visible(False)
+        self.win.header.set_visible(False)
+        self.win.sec_head.set_visible(False)
         self.win.fullscreen()
 
     def unfullscreen(self):
         self.win.unfullscreen()
         self.win.sidebar_scroller.set_visible(True)
+        self.win.header.set_visible(True)
+        self.win.sec_head.set_visible(True)
 
     def close(self):
         if self._closed:
@@ -2305,6 +2345,8 @@ def _ctx_icons():
         tr("Zmień nazwę…"): "document-edit-symbolic",
         tr("Usuń album…"): "user-trash-symbolic",
         tr("Nowy album…"): "list-add-symbolic",
+        tr("Pełny ekran"): "view-fullscreen-symbolic",
+        tr("Zamknij pełny ekran"): "view-restore-symbolic",
     })
 
 
@@ -4788,7 +4830,7 @@ class MainWindow(Adw.ApplicationWindow):
         if tile.bound is not None:
             self.show_context_menu(tile, x, y, tile.bound)
 
-    def show_context_menu(self, widget, x, y, obj):
+    def show_context_menu(self, widget, x, y, obj, viewer=None):
         if obj is None:
             return
         self.last_obj = obj
@@ -4815,6 +4857,9 @@ class MainWindow(Adw.ApplicationWindow):
             b.connect("clicked", lambda *_: (pop.popdown(), cb()))
             box.append(b)
 
+        if viewer is not None:
+            item(tr("Zamknij pełny ekran") if viewer.is_fullscreen() else tr("Pełny ekran"), viewer.toggle_fs)
+            box.append(Gtk.Separator())
         item(tr("Informacje"), lambda: self.show_info(obj))
         if isinstance(widget, Tile) and not obj.is_video:  # pokaz slajdów jest dostępny tylko wewnątrz albumu
             item(tr("Pokaz slajdów od tego zdjęcia"), lambda: self._slideshow_from(obj))

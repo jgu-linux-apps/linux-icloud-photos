@@ -542,6 +542,10 @@ EN = {
     "{0}: urządzenie nie jest sparowane": "{0}: the device is not paired",
     "{0}: nie udało się przygotować zdjęcia: {1}": "{0}: could not prepare the photo: {1}",
     "{0}: to urządzenie nie przyjmuje zdjęć przez AirPlay ({1}). Wideo i pokaz slajdów jako wideo działają tylko po sparowaniu.": "{0}: this device does not accept photos over AirPlay ({1}). Video works only after pairing.",
+    "Pełny ekran (F)": "Fullscreen (F)",
+    "Zamknij pełny ekran (F)": "Exit fullscreen (F)",
+    "Pełny ekran": "Fullscreen",
+    "Zamknij pełny ekran": "Exit fullscreen",
 }
 
 _TABLE = _load_table()
