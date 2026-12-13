@@ -306,6 +306,7 @@ class Backdrop(Gtk.Widget):
         self.tex = None
         self.strength = 0.0
         self.fallback_rgba = None  # (r, g, b, a) 0-1: tło gdy jeszcze nie ma żadnego zdjęcia do rozmycia
+        self._blended = None  # wymieszane z góry zdjęcie+tło, alfa zawsze 255 - patrz _rebuild()
         self._logged_size = False
         self.set_hexpand(True)
         self.set_vexpand(True)
@@ -313,16 +314,52 @@ class Backdrop(Gtk.Widget):
 
     def set_texture(self, tex):
         self.tex = tex
+        self._rebuild()
         self.queue_draw()
 
     def set_strength(self, v):
         self.strength = v
         self._logged_size = False  # loguj ponownie po każdej zmianie (np. przełączeniu motywu)
+        self._rebuild()
         self.queue_draw()
 
     def set_fallback(self, rgba):
         self.fallback_rgba = rgba
+        self._rebuild()
         self.queue_draw()
+
+    def _rebuild(self):
+        # Wymieszanie rozmytego zdjęcia z kolorem tła na poziomie pikseli, z alfą ustawioną na sztywno
+        # na 255 - zamiast nakładać teksturę w push_opacity(strength) na nieprzezroczyste tło w czasie
+        # rysowania. Na starszym GTK (4.14, Ubuntu 24.04 LTS) taka warstwa opacity nad w pełni kryjącym
+        # tłem po spłaszczeniu przez renderer NIE zawsze daje w wyniku alfę 255 (zweryfikowane: nawet
+        # samo append_color bez żadnej warstwy opacity jest OK, więc błąd jest w spłaszczaniu push_opacity
+        # - naprawione w nowszym GTK, ale 24.04 to wciąż bardzo popularne LTS). Żeby nie zależeć od tego,
+        # jak dana wersja renderera radzi sobie z takim łączeniem warstw, mieszamy piksele sami, raz, przy
+        # każdej zmianie zdjęcia/siły/koloru - teksturka jest mikroskopijna (patrz blur_texture), więc to
+        # tanie - i oddajemy do GSK już gotową, w pełni nieprzezroczystą teksturę.
+        self._blended = None
+        if self.tex is None or self.strength <= 0:
+            return
+        base = self.fallback_rgba if self.fallback_rgba is not None else (0, 0, 0, 1.0)
+        br, bg, bb = base[0] * 255.0, base[1] * 255.0, base[2] * 255.0
+        s = self.strength
+        d = Gdk.TextureDownloader.new(self.tex)
+        d.set_format(Gdk.MemoryFormat.R8G8B8A8)
+        data, stride = d.download_bytes()
+        src = data.get_data()
+        w, h = self.tex.get_width(), self.tex.get_height()
+        out = bytearray(w * h * 4)
+        for y in range(h):
+            row, orow = y * stride, y * w * 4
+            for x in range(w):
+                i, o = row + x * 4, orow + x * 4
+                out[o] = int(br * (1 - s) + src[i] * s)
+                out[o + 1] = int(bg * (1 - s) + src[i + 1] * s)
+                out[o + 2] = int(bb * (1 - s) + src[i + 2] * s)
+                out[o + 3] = 255
+        self._blended = Gdk.MemoryTexture.new(w, h, Gdk.MemoryFormat.R8G8B8A8,
+                                               GLib.Bytes.new(bytes(out)), w * 4)
 
     def do_snapshot(self, snap):
         w, h = self.get_width(), self.get_height()
@@ -332,22 +369,12 @@ class Backdrop(Gtk.Widget):
                       w, h, self.tex is not None, self.strength, self.fallback_rgba)
         if self.strength <= 0 or w <= 0 or h <= 0:
             return
-        # Malowanie samej tekstury z push_opacity(strength) i niczym pod spodem zostawia kanał alfa
-        # TEGO widgetu (a więc i całego okna - to jego dolna warstwa) realnie równy strength, nie 1.0.
-        # Kompozytor (Wayland/Mutter) honoruje tę przezroczystość, więc to, co "przeświecało", to
-        # naprawdę to, co jest za oknem na pulpicie (np. inne okno), a nie brak rozmycia - widać to
-        # tam, gdzie reszta UI nie zakrywa tego w pełni nieprzezroczystą treścią (stąd prawie
-        # niewidoczne w gęstej siatce Biblioteki, bardzo widoczne w pustych miejscach Albumów i
-        # Lata/Miesiące). Dlatego najpierw zawsze maluje się w pełni kryjące tło (fallback), a
-        # dopiero na nim - rozmyte zdjęcie; całe okno zostaje nieprzezroczyste niezależnie od widoku.
         base = self.fallback_rgba if self.fallback_rgba is not None else (0, 0, 0, 1.0)
         snap.append_color(Gdk.RGBA(*base), Graphene.Rect().init(0, 0, w, h))
-        if self.tex is None:
+        if self._blended is None:
             return
-        snap.push_opacity(self.strength)
-        snap.append_scaled_texture(self.tex, Gsk.ScalingFilter.TRILINEAR,
+        snap.append_scaled_texture(self._blended, Gsk.ScalingFilter.TRILINEAR,
                                    Graphene.Rect().init(0, 0, w, h))
-        snap.pop()
 
 
 class Tile(Gtk.Overlay):
